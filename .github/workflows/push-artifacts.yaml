@@ -179,7 +179,7 @@ jobs:
         run: make images-manifest VERSION=$PACKAGE_VERSION DOCKER_REPO_BASE=${{ env.DOCKER_REGISTRY }}
 
       - name: Upload images.yaml as Release asset
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           tag_name: ${{ env.PACKAGE_VERSION }}
           files: images.yaml
