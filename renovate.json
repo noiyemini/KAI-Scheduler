@@ -1,0 +1,39 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["helpers:pinGitHubActionDigests", ":gitSignOff"],
+  "enabledManagers": ["gomod", "github-actions", "custom.regex"],
+  "labels": ["dependencies"],
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "semanticCommitScope": "deps",
+  "draftPR": true,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/", "build/makefile/golang.mk", ".github/{workflows,actions}/**/*.yaml"],
+      "matchStrings": ["(?:FROM golang:|GO_VERSION=|go-version: ['\"]?)(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Leave module dependencies and action inputs to existing policies.",
+      "matchManagers": ["gomod", "github-actions"],
+      "enabled": false
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action", "workflow"],
+      "enabled": true,
+      "groupName": "GitHub Actions"
+    },
+    {
+      "matchDatasources": ["golang-version"],
+      "enabled": true,
+      "rangeStrategy": "bump",
+      "separateMinorPatch": true,
+      "groupName": "Go toolchain"
+    }
+  ]
+}
