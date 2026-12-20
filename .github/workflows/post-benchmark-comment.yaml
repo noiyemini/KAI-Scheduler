@@ -26,7 +26,7 @@ jobs:
       - name: Download PR number artifact
         id: pr-artifact
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: pr-number-for-benchmark-comment
           run-id: ${{ github.event.workflow_run.id }}
@@ -34,7 +34,7 @@ jobs:
 
       - name: Download benchmark report artifact
         if: steps.pr-artifact.outcome == 'success'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: benchmark-report
           run-id: ${{ github.event.workflow_run.id }}
@@ -47,7 +47,7 @@ jobs:
 
       - name: Find existing benchmark comment
         if: steps.pr-artifact.outcome == 'success'
-        uses: peter-evans/find-comment@v4
+        uses: peter-evans/find-comment@b30e6a3c0ed37e7c023ccd3f1db5c6c0b0c23aad # v4
         id: find-comment
         with:
           issue-number: ${{ steps.pr.outputs.number }}
@@ -56,7 +56,7 @@ jobs:
 
       - name: Create or update benchmark comment
         if: steps.pr-artifact.outcome == 'success'
-        uses: peter-evans/create-or-update-comment@v4
+        uses: peter-evans/create-or-update-comment@71345be0265236311c031f5c7866368bd1eff043 # v4
         with:
           comment-id: ${{ steps.find-comment.outputs.comment-id }}
           issue-number: ${{ steps.pr.outputs.number }}
