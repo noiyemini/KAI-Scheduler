@@ -162,7 +162,7 @@ jobs:
 
       - name: Upload test report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: e2e-report-${{ matrix.k8s_version }}-${{ matrix.feature_config }}
           path: e2e-report.json

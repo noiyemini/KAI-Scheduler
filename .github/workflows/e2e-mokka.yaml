@@ -54,7 +54,7 @@ jobs:
           jq -e '.[0] | .PreRunStats.TotalSpecs as $total |
             $total > 0 and ([.SpecReports[] | select(.LeafNodeType == "It" and .State == "passed")] | length) == $total' numa.json
       - name: Upload NUMA report
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: mokka-e2e-numa-report
