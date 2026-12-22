@@ -63,6 +63,19 @@ jobs:
           jq '{repositories, baseBranchPatterns}' "$RUNNER_TEMP/renovate.json"
           npx --yes --package "renovate@$RENOVATE_VERSION" renovate-config-validator --strict "$RUNNER_TEMP/renovate.json"
 
+      - name: Keep release branches distinct from tags with the same name
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if jq -e '.baseBranchPatterns | length > 1' "$RUNNER_TEMP/renovate.json" >/dev/null; then
+            # Seed Renovate's checkout with branch refs only. Its fetch can
+            # otherwise restore a tag like v0.16 and leave HEAD detached.
+            dir="$RUNNER_TEMP/renovate/repos/github/$GITHUB_REPOSITORY"
+            git -c 'credential.helper=!gh auth git-credential' clone --no-tags --no-checkout \
+              --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$dir"
+            git -C "$dir" config --add remote.origin.fetch '^refs/tags/*'
+          fi
+
       - name: Mint a token scoped to the calling repository
         if: ${{ !inputs.dry-run }}
         id: app
@@ -88,6 +101,8 @@ jobs:
         env:
           RENOVATE_TOKEN: ${{ steps.app.outputs.token || github.token }}
           RENOVATE_CONFIG_FILE: ${{ runner.temp }}/renovate.json
+          RENOVATE_BASE_DIR: ${{ runner.temp }}/renovate
+          RENOVATE_PERSIST_REPO_DATA: 'true'
           PREVIEW: ${{ inputs.dry-run }}
         run: |
           args=()
@@ -95,4 +110,9 @@ jobs:
             export RENOVATE_GIT_AUTHOR="Renovate Preview <preview@example.invalid>"
             args+=(--dry-run=full)
           fi
-          npx --yes "renovate@$RENOVATE_VERSION" "${args[@]}"
+          set -o pipefail
+          npx --yes "renovate@$RENOVATE_VERSION" "${args[@]}" | tee "$RUNNER_TEMP/renovate.log"
+          if grep -q '"result": "repository-changed"' "$RUNNER_TEMP/renovate.log"; then
+            echo "::error::Renovate stopped before completing its scan. Check branch and tag names."
+            exit 1
+          fi

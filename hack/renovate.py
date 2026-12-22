@@ -5,7 +5,9 @@
 
 import json
 import os
+import re
 import subprocess
+import sys
 
 from weekly_patch_release import supported_versions
 
@@ -18,6 +20,26 @@ TOOLS = {
     "MOCKGEN": "uber-go/mock",
     "KUSTOMIZE": "kubernetes-sigs/kustomize",
 }
+
+LINTER = TOOLS["GOLANGCI_LINT"]
+GO_GROUP = "Go and golangci-lint"
+
+
+def linter_release():
+    """Read the Go version used to build the stable Linux linter without running it."""
+    release = json.loads(api(f"repos/{LINTER}/releases/latest"))
+    tag = release["tag_name"]
+    if not re.fullmatch(r"v2\.\d+\.\d+", tag):
+        raise ValueError(f"Review the new linter release line: {tag}")
+    name = f"golangci-lint-{tag[1:]}-linux-amd64.tar.gz.sbom.json"
+    asset, = [a for a in release["assets"] if a["name"] == name]
+    sbom = json.loads(api(f"repos/{LINTER}/releases/assets/{asset['id']}",
+                          "-H", "Accept: application/octet-stream"))
+    stdlib, = [p["versionInfo"] for p in sbom["packages"] if p["name"] == "stdlib"]
+    match = re.fullmatch(r"go(1\.\d+)\.\d+", stdlib)
+    if not match:
+        raise ValueError(f"Unrecognized Go compiler version: {stdlib}")
+    return tag, match[1]
 
 
 def make_tool(name, repo):
@@ -35,10 +57,32 @@ def make_tool(name, repo):
     return manager
 
 
-def config(repository, support, branches):
+def config(repository, support, branches, linter=None):
     if "main" not in branches:
         raise ValueError("Expected a main branch")
     releases = [v for v in supported_versions(support) if v in branches]
+    # Only offer a new Go minor that the selected linter was built with.
+    # A missing release or SBOM must never stop patch or unrelated tool updates.
+    paired = []
+    if linter:
+        tag, go_minor = linter
+        paired = [
+            {
+                "matchBaseBranches": ["main"],
+                "matchDatasources": ["golang-version"],
+                "matchUpdateTypes": ["minor"],
+                "matchNewValue": f"{go_minor}.*",
+                "enabled": True,
+                "groupName": GO_GROUP,
+            },
+            {
+                "matchBaseBranches": ["main"],
+                "matchPackageNames": [LINTER],
+                "allowedVersions": tag[1:],
+                "enabled": True,
+                "groupName": GO_GROUP,
+            },
+        ]
     return {
         "repositories": [repository],
         "baseBranchPatterns": ["main", *releases],
@@ -83,17 +127,19 @@ def config(repository, support, branches):
             },
             {
                 "matchDatasources": ["github-releases"],
+                "matchPackageNames": [f"!{LINTER}"],
                 "groupName": "Build tools",
             },
             {
-                "matchBaseBranches": ["!main"],
-                "matchDatasources": ["github-releases"],
-                "enabled": False,
-            },
-            {
-                "matchBaseBranches": ["!main"],
                 "matchDatasources": ["golang-version"],
                 "matchUpdateTypes": ["major", "minor"],
+                "enabled": False,
+            },
+            {"matchPackageNames": [LINTER], "enabled": False},
+            *paired,
+            {
+                "matchBaseBranches": ["!main"],
+                "matchDatasources": ["github-releases"],
                 "enabled": False,
             },
         ],
@@ -110,4 +156,10 @@ if __name__ == "__main__":
     support = api("repos/kai-scheduler/KAI-Scheduler/contents/SUPPORT.md?ref=main",
                   "-H", "Accept: application/vnd.github.raw+json")
     branches = api("--paginate", f"repos/{repo}/branches?per_page=100", "--jq", ".[].name")
-    print(json.dumps(config(repo, support, branches.splitlines()), indent=2))
+    try:
+        linter = linter_release()
+        print(f"golangci-lint {linter[0]} supports Go {linter[1]}", file=sys.stderr)
+    except (KeyError, ValueError, TypeError, subprocess.CalledProcessError) as exc:
+        print(f"::warning::Holding Go minor and linter updates: {exc}", file=sys.stderr)
+        linter = None
+    print(json.dumps(config(repo, support, branches.splitlines(), linter), indent=2))

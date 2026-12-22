@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import unittest
+from unittest.mock import patch
 
-from renovate import config
+from renovate import GO_GROUP, LINTER, config, linter_release
 
 
 SUPPORT = """## Support Matrix
@@ -28,3 +29,38 @@ class RenovateTargetsTest(unittest.TestCase):
     def test_missing_main_aborts_instead_of_using_another_branch(self):
         with self.assertRaises(ValueError):
             config("owner/fork", SUPPORT, ["v0.19"])
+
+
+class GoLinterTest(unittest.TestCase):
+    @patch("renovate.api")
+    def test_reads_compiler_from_linux_release(self, api):
+        api.side_effect = [
+            '{"tag_name":"v2.16.0","assets":['
+            '{"name":"golangci-lint-2.16.0-linux-amd64.tar.gz.sbom.json","id":42}]}',
+            '{"packages":[{"name":"stdlib","versionInfo":"go1.27.4"}]}',
+        ]
+        self.assertEqual(linter_release(), ("v2.16.0", "1.27"))
+        api.assert_called_with(f"repos/{LINTER}/releases/assets/42",
+                               "-H", "Accept: application/octet-stream")
+
+    @patch("renovate.api", return_value='{"tag_name":"v2.16.0","assets":[]}')
+    def test_missing_metadata_holds_minor_and_linter_updates(self, _api):
+        with self.assertRaises(ValueError):
+            linter_release()
+        rules = config("owner/fork", SUPPORT, ["main"])["packageRules"]
+        self.assertFalse(any(rule.get("groupName") == GO_GROUP for rule in rules))
+        self.assertIn({"matchPackageNames": [LINTER], "enabled": False}, rules)
+        self.assertTrue(any("minor" in rule.get("matchUpdateTypes", [])
+                            and rule.get("enabled") is False for rule in rules))
+
+    def test_only_supported_minor_joins_linter_on_main(self):
+        rules = config("owner/fork", SUPPORT, ["main", "v0.19"],
+                       ("v2.17.1", "1.28"))["packageRules"]
+        go, lint = [rule for rule in rules if rule.get("groupName") == GO_GROUP]
+        self.assertEqual(go["matchBaseBranches"], ["main"])
+        self.assertEqual(go["matchUpdateTypes"], ["minor"])
+        self.assertEqual(go["matchNewValue"], "1.28.*")
+        self.assertEqual(lint["matchBaseBranches"], ["main"])
+        self.assertEqual(lint["allowedVersions"], "2.17.1")
+        tools = next(rule for rule in rules if rule.get("groupName") == "Build tools")
+        self.assertIn(f"!{LINTER}", tools["matchPackageNames"])

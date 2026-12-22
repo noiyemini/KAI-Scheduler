@@ -11,9 +11,16 @@ In the target repository, open **Actions → Renovate → Run workflow** and
 leave **dry-run** checked. This uses the read-only workflow token. Review
 the selected branches and proposed PRs in the logs.
 
-* On `main`, Renovate groups Go pins across modules, Dockerfiles, Make and
-  CI. Patch and minor updates get separate PRs. Build tools get their own
-  group. Add new Make tool version variables to `TOOLS` in the policy.
+* Go patch PRs update the pins in modules, Dockerfiles, Make and CI together.
+* On `main`, a Go minor upgrade shares a PR with golangci-lint. The policy
+  reads the latest stable v2 Linux amd64 release's software bill of materials
+  (SBOM) and matches the Go minor to its `stdlib` version. For example, a
+  linter built with Go 1.27.4 can check Go 1.27.5. A linter update can appear
+  alone when Go is current. CI still checks for new lint findings.
+* If release metadata is missing or the linter moves to a new major, the
+  workflow warns and holds both minor Go and linter updates. Go patches and
+  other tools can proceed. Review the new release format before enabling it.
+* Other Make tools share a separate PR. Add new version variables to `TOOLS`.
 * Active and maintenance branches that exist in the target repository get
   Go patch updates on their own Go minor line. Renovate builds each PR from
   the target branch. Skip manual cherry-picks for updates already covered.
