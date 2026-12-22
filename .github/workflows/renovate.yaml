@@ -4,8 +4,6 @@
 name: Renovate
 
 on:
-  schedule:
-    - cron: '0 3 * * 0'
   workflow_dispatch:
     inputs:
       dry-run:
@@ -18,7 +16,7 @@ on:
         type: boolean
         default: true
     secrets:
-      RENOVATE_APP_PRIVATE_KEY:
+      RENOVATE_PILOT_PRIVATE_KEY:
         required: false
 
 permissions:
@@ -31,11 +29,11 @@ concurrency: renovate
 
 jobs:
   renovate:
-    # Schedules are opt-in. A manual preview needs no App credentials.
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.dry-run) ||
-      (github.ref == 'refs/heads/main' && github.repository_owner == 'kai-scheduler' &&
-       vars.RENOVATE_APP_CLIENT_ID != '')
+      github.event_name == 'workflow_dispatch' && github.actor == 'noiyemini' &&
+      github.ref == 'refs/heads/ci/app-renovate-pilot' &&
+      (github.repository == 'noiyemini/KAI-Scheduler' ||
+       github.repository == 'noiyemini/krm-renovate-pilot')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -59,30 +57,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 -m unittest discover -s hack -p 'renovate_test.py'
-          python3 hack/renovate.py > "$RUNNER_TEMP/renovate.json"
+          # Exercise a single paired PR without touching previous pilot branches.
+          python3 hack/renovate.py > "$RUNNER_TEMP/policy.json"
+          jq -e 'any(.packageRules[]; .groupName == "Go and golangci-lint")' "$RUNNER_TEMP/policy.json"
+          jq '
+            .baseBranchPatterns = ["main"] |
+            .branchPrefix = "renovate-app-pilot/" |
+            .branchPrefixOld = .branchPrefix |
+            .pruneStaleBranches = false |
+            .forkProcessing = "enabled" |
+            .dependencyDashboard = {enabled:false} |
+            .vulnerabilityAlerts = {enabled:false} |
+            .automerge = false |
+            .prConcurrentLimit = 1 |
+            .packageRules += [
+              {matchDatasources:["golang-version"], matchUpdateTypes:["patch"], enabled:false},
+              {matchDatasources:["github-releases"], matchPackageNames:["!golangci/golangci-lint"], enabled:false}
+            ]' "$RUNNER_TEMP/policy.json" > "$RUNNER_TEMP/renovate.json"
           jq '{repositories, baseBranchPatterns}' "$RUNNER_TEMP/renovate.json"
           npx --yes --package "renovate@$RENOVATE_VERSION" renovate-config-validator --strict "$RUNNER_TEMP/renovate.json"
-
-      - name: Keep release branches distinct from tags with the same name
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if jq -e '.baseBranchPatterns | length > 1' "$RUNNER_TEMP/renovate.json" >/dev/null; then
-            # Seed Renovate's checkout with branch refs only. Its fetch can
-            # otherwise restore a tag like v0.16 and leave HEAD detached.
-            dir="$RUNNER_TEMP/renovate/repos/github/$GITHUB_REPOSITORY"
-            git -c 'credential.helper=!gh auth git-credential' clone --no-tags --no-checkout \
-              --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$dir"
-            git -C "$dir" config --add remote.origin.fetch '^refs/tags/*'
-          fi
 
       - name: Mint a token scoped to the calling repository
         if: ${{ !inputs.dry-run }}
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.RENOVATE_PILOT_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_PILOT_PRIVATE_KEY }}
           permission-contents: write
           permission-issues: read
           permission-pull-requests: write
@@ -99,7 +100,8 @@ jobs:
 
       - name: Run Renovate
         env:
-          RENOVATE_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          PREVIEW_TOKEN: ${{ github.token }}
           RENOVATE_CONFIG_FILE: ${{ runner.temp }}/renovate.json
           RENOVATE_BASE_DIR: ${{ runner.temp }}/renovate
           RENOVATE_PERSIST_REPO_DATA: 'true'
@@ -107,8 +109,11 @@ jobs:
         run: |
           args=()
           if [[ "$PREVIEW" == true ]]; then
+            export RENOVATE_TOKEN="$PREVIEW_TOKEN"
             export RENOVATE_GIT_AUTHOR="Renovate Preview <preview@example.invalid>"
             args+=(--dry-run=full)
+          else
+            export RENOVATE_TOKEN="${APP_TOKEN:?Missing installation token}"
           fi
           set -o pipefail
           npx --yes "renovate@$RENOVATE_VERSION" "${args[@]}" | tee "$RUNNER_TEMP/renovate.log"
