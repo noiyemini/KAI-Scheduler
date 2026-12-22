@@ -27,7 +27,8 @@ Run the branch selection tests locally with
 ## Enable draft PRs
 
 1. Install a GitHub App on the selected repositories with read/write access
-   to Contents, Pull requests and Workflows. Go pins occur in workflow files.
+   to Contents, Pull requests and Workflows, plus read access to Issues.
+   Go pins occur in workflow files.
 2. Set the Actions secret `RENOVATE_APP_PRIVATE_KEY` in each enabled
    repository or share it with the selected repositories at organization level.
 3. Set the Actions variable `RENOVATE_APP_CLIENT_ID` last. This enables

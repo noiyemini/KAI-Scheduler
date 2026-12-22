@@ -23,6 +23,8 @@ on:
 
 permissions:
   contents: read
+  # Renovate queries recent issues during repository initialization.
+  issues: read
   pull-requests: read
 
 concurrency: renovate
@@ -69,6 +71,7 @@ jobs:
           client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
           permission-contents: write
+          permission-issues: read
           permission-pull-requests: write
           permission-workflows: write
 
