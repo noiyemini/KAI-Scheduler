@@ -1,0 +1,95 @@
+# Copyright 2026 NVIDIA CORPORATION
+# SPDX-License-Identifier: Apache-2.0
+
+name: Renovate
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Preview updates without opening PRs
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      dry-run:
+        type: boolean
+        default: true
+    secrets:
+      RENOVATE_APP_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency: renovate
+
+jobs:
+  renovate:
+    # Schedules are opt-in. A manual preview needs no App credentials.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.dry-run) ||
+      (github.ref == 'refs/heads/main' && github.repository_owner == 'kai-scheduler' &&
+       vars.RENOVATE_APP_CLIENT_ID != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RENOVATE_VERSION: 44.264.1
+    steps:
+      - name: Check out the policy alongside this workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: hack
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+
+      - name: Select supported branches and validate the policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m unittest discover -s hack -p 'renovate_test.py'
+          python3 hack/renovate.py > "$RUNNER_TEMP/renovate.json"
+          jq '{repositories, baseBranchPatterns}' "$RUNNER_TEMP/renovate.json"
+          npx --yes --package "renovate@$RENOVATE_VERSION" renovate-config-validator --strict "$RUNNER_TEMP/renovate.json"
+
+      - name: Mint a token scoped to the calling repository
+        if: ${{ !inputs.dry-run }}
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      - name: Set the App identity for DCO sign-off
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "users/${SLUG}[bot]" --jq .id)
+          echo "RENOVATE_GIT_AUTHOR=${SLUG}[bot] <${id}+${SLUG}[bot]@users.noreply.github.com>" >> "$GITHUB_ENV"
+
+      - name: Run Renovate
+        env:
+          RENOVATE_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          RENOVATE_CONFIG_FILE: ${{ runner.temp }}/renovate.json
+          PREVIEW: ${{ inputs.dry-run }}
+        run: |
+          args=()
+          if [[ "$PREVIEW" == true ]]; then
+            export RENOVATE_GIT_AUTHOR="Renovate Preview <preview@example.invalid>"
+            args+=(--dry-run=full)
+          fi
+          npx --yes "renovate@$RENOVATE_VERSION" "${args[@]}"
