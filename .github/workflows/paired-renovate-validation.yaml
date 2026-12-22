@@ -1,0 +1,39 @@
+# Copyright 2026 NVIDIA CORPORATION
+# SPDX-License-Identifier: Apache-2.0
+
+name: Renovate pilot verification
+on:
+  push:
+    branches: [ci/paired-renovate-validation]
+    paths: [.github/workflows/paired-renovate-validation.yaml]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'noiyemini/KAI-Scheduler'
+    runs-on: ubuntu-latest
+    name: Verify PR ${{ matrix.pr }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 11
+            sha: 849153396ced44eaf95ed097907771513d0c64b8
+          - pr: 12
+            sha: 34df712b6c4f794129baabc2b14b326bb7b8ff9f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compile commands
+        run: go build -mod=readonly ./cmd/...
+      - name: Run validation
+        run: make validate
+      - name: Run tests
+        run: make test
