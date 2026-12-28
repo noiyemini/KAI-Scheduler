@@ -4,11 +4,11 @@
 import unittest
 from unittest.mock import patch
 
-from renovate import GO_GROUP, LINTER, config, linter_release
+from renovate import GO_GROUP, LINTER, config, linter_release, support_matrix
 
 
 SUPPORT = """## Support Matrix
-| **v0.19** | Standard | - | - | **Active** |
+| **v0.22** | LTS | - | - | **Active** |
 | **v0.18** | LTS | - | - | **Maintenance** |
 | **v0.17** | Standard | - | - | **End of Life** |
 | **v0.16** | LTS | - | - | **Maintenance** |
@@ -16,11 +16,18 @@ SUPPORT = """## Support Matrix
 
 
 class RenovateTargetsTest(unittest.TestCase):
+    @patch("renovate.api", return_value=SUPPORT)
+    def test_reads_matrix_from_caller_commit(self, api):
+        self.assertEqual(support_matrix("owner/krm", "abc123"), SUPPORT)
+        api.assert_called_once_with("repos/owner/krm/contents/SUPPORT.md?ref=abc123",
+                                    "-H", "Accept: application/vnd.github.raw+json")
+
     def test_only_supported_branches_present_in_caller(self):
         repo = "kai-scheduler/kai-resource-management"
-        result = config(repo, SUPPORT, ["v0.20", "main", "v0.19", "v0.17", "v0.16"])
+        branches = ["v0.22", "main", "v0.20", "v0.19", "v0.17", "v0.16", "v0.12"]
+        result = config(repo, SUPPORT, branches)
         self.assertEqual(result["repositories"], [repo])
-        self.assertEqual(result["baseBranchPatterns"], ["main", "v0.19", "v0.16"])
+        self.assertEqual(result["baseBranchPatterns"], ["main", "v0.22", "v0.16"])
 
     def test_main_only_when_caller_has_no_releases(self):
         result = config("owner/fork", SUPPORT, ["main", "feature"])
@@ -28,7 +35,7 @@ class RenovateTargetsTest(unittest.TestCase):
 
     def test_missing_main_aborts_instead_of_using_another_branch(self):
         with self.assertRaises(ValueError):
-            config("owner/fork", SUPPORT, ["v0.19"])
+            config("owner/fork", SUPPORT, ["v0.22"])
 
 
 class GoLinterTest(unittest.TestCase):
@@ -54,7 +61,7 @@ class GoLinterTest(unittest.TestCase):
                             and rule.get("enabled") is False for rule in rules))
 
     def test_only_supported_minor_joins_linter_on_main(self):
-        rules = config("owner/fork", SUPPORT, ["main", "v0.19"],
+        rules = config("owner/fork", SUPPORT, ["main", "v0.22"],
                        ("v2.17.1", "1.28"))["packageRules"]
         go, lint = [rule for rule in rules if rule.get("groupName") == GO_GROUP]
         self.assertEqual(go["matchBaseBranches"], ["main"])

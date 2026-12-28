@@ -150,11 +150,15 @@ def api(*args):
     return subprocess.check_output(["gh", "api", *args], text=True)
 
 
+def support_matrix(repo, ref):
+    # Read the caller's policy at the commit that triggered this run.
+    return api(f"repos/{repo}/contents/SUPPORT.md?ref={ref}",
+               "-H", "Accept: application/vnd.github.raw+json")
+
+
 if __name__ == "__main__":
     repo = os.environ["GITHUB_REPOSITORY"]
-    # Always use the live policy, even when a caller pins an older workflow.
-    support = api("repos/kai-scheduler/KAI-Scheduler/contents/SUPPORT.md?ref=main",
-                  "-H", "Accept: application/vnd.github.raw+json")
+    support = support_matrix(repo, os.environ.get("GITHUB_SHA", "main"))
     branches = api("--paginate", f"repos/{repo}/branches?per_page=100", "--jq", ".[].name")
     try:
         linter = linter_release()

@@ -2,8 +2,10 @@
 
 KAI Scheduler hosts the reusable workflow and the policy in `hack/renovate.py`.
 KRM calls the workflow at a reviewed KAI commit. Update the SHA in KRM's
-`.github/workflows/renovate.yaml` to adopt policy changes. Both repositories
-read the current [support matrix](../SUPPORT.md) on every run.
+`.github/workflows/renovate.yaml` to adopt policy changes. Each run reads the
+calling repository’s [support matrix](../SUPPORT.md) at the triggering commit.
+A preview on a branch can therefore test changes to that repository’s matrix
+before they reach `main`.
 
 ## Preview
 

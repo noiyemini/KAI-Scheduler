@@ -31,7 +31,7 @@ jobs:
   renovate:
     if: >-
       github.event_name == 'workflow_dispatch' && github.actor == 'noiyemini' &&
-      github.ref == 'refs/heads/ci/full-renovate-pilot' &&
+      github.ref == 'refs/heads/ci/support-matrix-pilot' &&
       (github.repository == 'noiyemini/KAI-Scheduler' ||
        github.repository == 'noiyemini/krm-renovate-pilot')
     runs-on: ubuntu-latest
