@@ -31,7 +31,7 @@ jobs:
   renovate:
     if: >-
       github.event_name == 'workflow_dispatch' && github.actor == 'noiyemini' &&
-      github.ref == 'refs/heads/ci/app-renovate-pilot' &&
+      github.ref == 'refs/heads/ci/full-renovate-pilot' &&
       (github.repository == 'noiyemini/KAI-Scheduler' ||
        github.repository == 'noiyemini/krm-renovate-pilot')
     runs-on: ubuntu-latest
@@ -57,25 +57,31 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 -m unittest discover -s hack -p 'renovate_test.py'
-          # Exercise a single paired PR without touching previous pilot branches.
           python3 hack/renovate.py > "$RUNNER_TEMP/policy.json"
-          jq -e 'any(.packageRules[]; .groupName == "Go and golangci-lint")' "$RUNNER_TEMP/policy.json"
+          # Keep earlier experiments isolated without changing the policy's targets or groups.
           jq '
-            .baseBranchPatterns = ["main"] |
-            .branchPrefix = "renovate-app-pilot/" |
+            .branchPrefix = "renovate-full-pilot/" |
             .branchPrefixOld = .branchPrefix |
             .pruneStaleBranches = false |
             .forkProcessing = "enabled" |
             .dependencyDashboard = {enabled:false} |
             .vulnerabilityAlerts = {enabled:false} |
-            .automerge = false |
-            .prConcurrentLimit = 1 |
-            .packageRules += [
-              {matchDatasources:["golang-version"], matchUpdateTypes:["patch"], enabled:false},
-              {matchDatasources:["github-releases"], matchPackageNames:["!golangci/golangci-lint"], enabled:false}
-            ]' "$RUNNER_TEMP/policy.json" > "$RUNNER_TEMP/renovate.json"
+            .automerge = false' "$RUNNER_TEMP/policy.json" > "$RUNNER_TEMP/renovate.json"
           jq '{repositories, baseBranchPatterns}' "$RUNNER_TEMP/renovate.json"
           npx --yes --package "renovate@$RENOVATE_VERSION" renovate-config-validator --strict "$RUNNER_TEMP/renovate.json"
+
+      - name: Keep release branches distinct from tags with the same name
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if jq -e '.baseBranchPatterns | length > 1' "$RUNNER_TEMP/renovate.json" >/dev/null; then
+            # Seed Renovate's checkout with branch refs only. Its fetch can
+            # otherwise restore a tag like v0.16 and leave HEAD detached.
+            dir="$RUNNER_TEMP/renovate/repos/github/$GITHUB_REPOSITORY"
+            git -c 'credential.helper=!gh auth git-credential' clone --no-tags --no-checkout \
+              --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$dir"
+            git -C "$dir" config --add remote.origin.fetch '^refs/tags/*'
+          fi
 
       - name: Mint a token scoped to the calling repository
         if: ${{ !inputs.dry-run }}
@@ -117,7 +123,7 @@ jobs:
           fi
           set -o pipefail
           npx --yes "renovate@$RENOVATE_VERSION" "${args[@]}" | tee "$RUNNER_TEMP/renovate.log"
-          if grep -q '"result": "repository-changed"' "$RUNNER_TEMP/renovate.log"; then
-            echo "::error::Renovate stopped before completing its scan. Check branch and tag names."
+          if ! grep -Eq '"result":[[:space:]]*"done"' "$RUNNER_TEMP/renovate.log"; then
+            echo "::error::Renovate did not finish the repository scan."
             exit 1
           fi
