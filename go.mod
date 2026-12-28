@@ -1,6 +1,6 @@
 module github.com/kai-scheduler/KAI-scheduler
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/KimMachineGun/automemlimit v0.7.5
