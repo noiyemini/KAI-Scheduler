@@ -83,7 +83,12 @@ def config(repository, support, branches, linter=None):
                 "groupName": GO_GROUP,
             },
         ]
+    # Only KRM checks third-party attribution against its declared modules.
+    # Allow the fixed generator on trusted release branches, once per PR.
+    krm = repository == "noiyemini/krm-renovate-pilot"
+    commands = ["go mod download", "python3 -I hack/gen-notice.py"] if krm else []
     return {
+        "allowedCommands": ["^" + cmd.replace(".", r"\.") + "$" for cmd in commands],
         "repositories": [repository],
         "baseBranchPatterns": ["main", *releases],
         "onboarding": False,
@@ -138,6 +143,11 @@ def config(repository, support, branches, linter=None):
                 "enabled": True,
                 "constraintsFiltering": "strict",
                 "postUpdateOptions": ["gomodTidy"],
+                **({"postUpgradeTasks": {
+                    "commands": commands,
+                    "executionMode": "branch",
+                    "fileFilters": ["NOTICE"],
+                }} if krm else {}),
             },
             {
                 "matchManagers": ["gomod"],

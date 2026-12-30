@@ -74,6 +74,23 @@ class GoLinterTest(unittest.TestCase):
 
 
 class GoSecurityTest(unittest.TestCase):
+    def test_only_krm_release_modules_regenerate_notice(self):
+        for repo in ("noiyemini/krm-renovate-pilot", "owner/fork"):
+            policy = config(repo, SUPPORT, ["main", "v0.18"])
+            rules = [r for r in policy["packageRules"] if "postUpgradeTasks" in r]
+            if repo == "owner/fork":
+                self.assertEqual(policy["allowedCommands"], [])
+                self.assertEqual(rules, [])
+                continue
+            rule, = rules
+            self.assertEqual(rule["matchBaseBranches"], ["!main"])
+            self.assertEqual(rule["matchDatasources"], ["go"])
+            tasks = rule["postUpgradeTasks"]
+            self.assertEqual(tasks["fileFilters"], ["NOTICE"])
+            self.assertEqual(tasks["executionMode"], "branch")
+            self.assertEqual(tasks["commands"], ["go mod download", "python3 -I hack/gen-notice.py"])
+            self.assertEqual(policy["allowedCommands"], ["^go mod download$", r"^python3 -I hack/gen-notice\.py$"])
+
     def test_release_security_policy(self):
         policy = config("owner/fork", SUPPORT, ["main", "v0.16", "v0.17"])
         self.assertEqual(policy["baseBranchPatterns"], ["main", "v0.16"])
