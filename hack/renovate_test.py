@@ -71,3 +71,23 @@ class GoLinterTest(unittest.TestCase):
         self.assertEqual(lint["allowedVersions"], "2.17.1")
         tools = next(rule for rule in rules if rule.get("groupName") == "Build tools")
         self.assertIn(f"!{LINTER}", tools["matchPackageNames"])
+
+
+class GoSecurityTest(unittest.TestCase):
+    def test_release_security_policy(self):
+        policy = config("owner/fork", SUPPORT, ["main", "v0.16", "v0.17"])
+        self.assertEqual(policy["baseBranchPatterns"], ["main", "v0.16"])
+        self.assertTrue(policy["osvVulnerabilityAlerts"])
+        self.assertTrue(policy["draftPR"])
+        self.assertFalse(policy["automerge"])
+        rules = [r for r in policy["packageRules"] if r.get("matchDatasources") == ["go"]]
+        lookup, = [r for r in rules if r["enabled"]]
+        self.assertEqual(lookup["matchBaseBranches"], ["!main"])
+        self.assertEqual(lookup["matchDepTypes"], ["require", "indirect"])
+        self.assertEqual(lookup["constraintsFiltering"], "strict")
+        for kind in ("minor", "patch"):
+            rule, = [r for r in rules if kind in r.get("matchUpdateTypes", [])]
+            self.assertFalse(rule["enabled"])
+            self.assertEqual(rule["matchJsonata"], ["$not(isVulnerabilityAlert = true)"])
+        self.assertIn({"matchDatasources": ["go"], "matchUpdateTypes": ["major"],
+                       "enabled": False}, rules)

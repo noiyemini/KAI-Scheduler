@@ -31,7 +31,7 @@ jobs:
   renovate:
     if: >-
       github.event_name == 'workflow_dispatch' && github.actor == 'noiyemini' &&
-      github.ref == 'refs/heads/ci/lts-matrix-pilot' &&
+      github.ref == 'refs/heads/ci/security-matrix-pilot' &&
       (github.repository == 'noiyemini/KAI-Scheduler' ||
        github.repository == 'noiyemini/krm-renovate-pilot')
     runs-on: ubuntu-latest
@@ -58,15 +58,18 @@ jobs:
         run: |
           python3 -m unittest discover -s hack -p 'renovate_test.py'
           python3 hack/renovate.py > "$RUNNER_TEMP/policy.json"
-          # Keep earlier experiments isolated without changing the policy's targets or groups.
-          jq '
-            .branchPrefix = "renovate-full-pilot/" |
+          # Isolate this pilot from earlier runs. Restrict writes to selected modules.
+          jq --arg preview "${{ inputs.dry-run }}" --arg repo "$GITHUB_REPOSITORY" '
+            .branchPrefix = "renovate-security-pilot/" |
             .branchPrefixOld = .branchPrefix |
             .pruneStaleBranches = false |
             .forkProcessing = "enabled" |
-            .dependencyDashboard = {enabled:false} |
-            .vulnerabilityAlerts = {enabled:false} |
-            .automerge = false' "$RUNNER_TEMP/policy.json" > "$RUNNER_TEMP/renovate.json"
+            if $preview == "true" then .
+            else
+              (if $repo == "noiyemini/KAI-Scheduler" then "github.com/grpc-ecosystem/grpc-gateway/v2"
+               else "golang.org/x/net" end) as $module |
+              .packageRules += [{matchPackageNames:[("!" + $module)],enabled:false}]
+            end' "$RUNNER_TEMP/policy.json" > "$RUNNER_TEMP/renovate.json"
           jq '{repositories, baseBranchPatterns}' "$RUNNER_TEMP/renovate.json"
           npx --yes --package "renovate@$RENOVATE_VERSION" renovate-config-validator --strict "$RUNNER_TEMP/renovate.json"
 
@@ -111,6 +114,7 @@ jobs:
           RENOVATE_CONFIG_FILE: ${{ runner.temp }}/renovate.json
           RENOVATE_BASE_DIR: ${{ runner.temp }}/renovate
           RENOVATE_PERSIST_REPO_DATA: 'true'
+          LOG_LEVEL: debug
           PREVIEW: ${{ inputs.dry-run }}
         run: |
           args=()
@@ -123,6 +127,10 @@ jobs:
           fi
           set -o pipefail
           npx --yes "renovate@$RENOVATE_VERSION" "${args[@]}" | tee "$RUNNER_TEMP/renovate.log"
+          if grep -q 'Unable to read vulnerability information' "$RUNNER_TEMP/renovate.log"; then
+            echo "::error::OSV scan failed."
+            exit 1
+          fi
           if ! grep -Eq '"result":[[:space:]]*"done"' "$RUNNER_TEMP/renovate.log"; then
             echo "::error::Renovate did not finish the repository scan."
             exit 1

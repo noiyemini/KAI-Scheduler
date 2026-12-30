@@ -90,6 +90,13 @@ def config(repository, support, branches, linter=None):
         "requireConfig": "ignored",
         "extends": [":gitSignOff"],
         "draftPR": True,
+        "automerge": False,
+        "dependencyDashboard": {"enabled": False},
+        "osvVulnerabilityAlerts": True,
+        "vulnerabilityAlerts": {
+            "labels": ["dependencies", "security"],
+            "vulnerabilityFixStrategy": "lowest",
+        },
         # A single weekly run must be able to open patches for every supported branch.
         "prHourlyLimit": 0,
         "labels": ["dependencies"],
@@ -116,8 +123,27 @@ def config(repository, support, branches, linter=None):
             *(make_tool(name, repo) for name, repo in TOOLS.items()),
         ],
         "packageRules": [
-            # Only the Go directive and toolchain, never routine library upgrades.
+            # Dependabot owns library security PRs on main. On releases let
+            # Renovate check both direct and indirect requirements against OSV.
             {"matchManagers": ["gomod"], "enabled": False},
+            {
+                "matchBaseBranches": ["!main"],
+                "matchManagers": ["gomod"],
+                "matchDatasources": ["go"],
+                "matchDepTypes": ["require", "indirect"],
+                "enabled": True,
+                "constraintsFiltering": "strict",
+                "postUpdateOptions": ["gomodTidy"],
+            },
+            # Apply these filters after lookup, when security status is known.
+            {
+                "matchDatasources": ["go"],
+                "matchUpdateTypes": ["minor", "patch", "pin", "digest", "pinDigest",
+                                     "lockFileMaintenance", "rollback", "replacement"],
+                "matchJsonata": ["$not(isVulnerabilityAlert = true)"],
+                "enabled": False,
+            },
+            {"matchDatasources": ["go"], "matchUpdateTypes": ["major"], "enabled": False},
             {
                 "matchDatasources": ["golang-version"],
                 "enabled": True,
