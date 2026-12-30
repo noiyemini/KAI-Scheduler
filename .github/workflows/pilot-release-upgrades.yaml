@@ -1,0 +1,546 @@
+# Copyright 2026 NVIDIA CORPORATION
+# SPDX-License-Identifier: Apache-2.0
+
+name: Pilot release upgrades
+on:
+  push:
+    branches: [ci/otel-upgrade-pilot]
+permissions:
+  contents: read
+
+jobs:
+  build28:
+    if: github.repository == 'noiyemini/KAI-Scheduler' && github.actor == 'noiyemini'
+    timeout-minutes: 35
+    name: Build PR 28
+    runs-on: ubuntu-latest
+    outputs:
+      package_version: ${{ steps.package_version.outputs.PACKAGE_VERSION }}
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 8809bb0b78c07da4202c1589fe60e2a05ecfc3c1
+
+      - name: Extract package version
+        id: package_version
+        run: |
+          GIT_REV=$(git rev-parse --short HEAD | sed 's/^0*//')
+          PACKAGE_VERSION=0.0.0-$GIT_REV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_ENV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_OUTPUT
+          echo $PACKAGE_VERSION
+
+      - name: Cache Go build cache (Docker-mounted)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/go-build-docker-gocache
+            ~/.cache/go-build-docker-gopath
+          key: go-docker-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-docker-${{ runner.os }}-
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.10'
+          cache: true
+
+      - name: Move Docker Data to /mnt
+        run: |
+          sudo systemctl stop docker
+          sudo mkdir -p /mnt/docker-data
+          echo '{"data-root": "/mnt/docker-data"}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+          docker info | grep "Docker Root Dir"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Create image cache directory
+        run: |
+          sudo mkdir -p /mnt/images
+          sudo chown -R $USER:$USER /mnt/images
+
+      - name: Cache for docker images and helm chart
+        uses: actions/cache@v5
+        with:
+          path: /mnt/images
+          key:  upgrade-28-${{ github.sha }}
+
+      - name: Build docker images
+        run: |
+          make build DOCKER_BUILDX_ADDITIONAL_ARGS="--load --cache-from type=gha,scope=pilot-28 --cache-to type=gha,scope=pilot-28,mode=max" VERSION=$PACKAGE_VERSION
+          docker save $(docker images --format '{{.Repository}}:{{.Tag}}' | grep $PACKAGE_VERSION) | gzip > /mnt/images/docker_images.tgz
+
+      - name: Build helm chart
+        run: |
+          helm package ./deployments/kai-scheduler -d ./charts --app-version $PACKAGE_VERSION --version $PACKAGE_VERSION
+          cp charts/kai-scheduler-$PACKAGE_VERSION.tgz /mnt/images/
+
+  upgrade28:
+    name: Upgrade from v0.13.4 to PR 28
+    needs: build28
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 8809bb0b78c07da4202c1589fe60e2a05ecfc3c1
+      - name: Isolate the image cache for this PR
+        run: |
+          sed -i 's/key: images-/key: upgrade-28-/' .github/actions/setup-e2e-cluster/action.yaml
+
+      - name: Setup e2e cluster
+        uses: ./.github/actions/setup-e2e-cluster
+        with:
+          package_version: ${{ needs.build28.outputs.package_version }}
+
+      - name: Install previous version of KAI-scheduler
+        env:
+          UPGRADE_FROM_VERSION: v0.13.4
+        run: |
+          echo "Installing kai-scheduler $UPGRADE_FROM_VERSION from OCI registry..."
+          helm upgrade -i kai-scheduler oci://ghcr.io/kai-scheduler/kai-scheduler/kai-scheduler -n kai-scheduler --create-namespace \
+            --set "global.gpuSharing=true" --wait --version "$UPGRADE_FROM_VERSION"
+          kubectl create clusterrole pods-patcher --verb=patch --resource=pods
+          kubectl create rolebinding fake-status-updater --clusterrole=pods-patcher --serviceaccount=gpu-operator:status-updater -n kai-resource-reservation
+
+      - name: Run upgrade e2e tests
+        env:
+          UPGRADE_CHART_PATH: /mnt/images/kai-scheduler-${{ needs.build28.outputs.package_version }}.tgz
+        run: |
+          ginkgo -r --keep-going --trace -vv --label-filter 'upgrade' --output-dir=. --json-report=e2e-upgrade-report.json ./test/e2e/suites/upgrade
+
+  build27:
+    if: github.repository == 'noiyemini/KAI-Scheduler' && github.actor == 'noiyemini'
+    timeout-minutes: 35
+    name: Build PR 27
+    runs-on: ubuntu-latest
+    outputs:
+      package_version: ${{ steps.package_version.outputs.PACKAGE_VERSION }}
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 0def1831a3e55502a94801f823f4cd0f2739ca78
+
+      - name: Extract package version
+        id: package_version
+        run: |
+          GIT_REV=$(git rev-parse --short HEAD | sed 's/^0*//')
+          PACKAGE_VERSION=0.0.0-$GIT_REV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_ENV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_OUTPUT
+          echo $PACKAGE_VERSION
+
+      - name: Cache Go build cache (Docker-mounted)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/go-build-docker-gocache
+            ~/.cache/go-build-docker-gopath
+          key: go-docker-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-docker-${{ runner.os }}-
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.10'
+          cache: true
+
+      - name: Move Docker Data to /mnt
+        run: |
+          sudo systemctl stop docker
+          sudo mkdir -p /mnt/docker-data
+          echo '{"data-root": "/mnt/docker-data"}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+          docker info | grep "Docker Root Dir"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Create image cache directory
+        run: |
+          sudo mkdir -p /mnt/images
+          sudo chown -R $USER:$USER /mnt/images
+
+      - name: Cache for docker images and helm chart
+        uses: actions/cache@v5
+        with:
+          path: /mnt/images
+          key:  upgrade-27-${{ github.sha }}
+
+      - name: Build docker images
+        run: |
+          make build DOCKER_BUILDX_ADDITIONAL_ARGS="--load --cache-from type=gha,scope=pilot-27 --cache-to type=gha,scope=pilot-27,mode=max" VERSION=$PACKAGE_VERSION
+          docker save $(docker images --format '{{.Repository}}:{{.Tag}}' | grep $PACKAGE_VERSION) | gzip > /mnt/images/docker_images.tgz
+
+      - name: Build helm chart
+        run: |
+          helm package ./deployments/kai-scheduler -d ./charts --app-version $PACKAGE_VERSION --version $PACKAGE_VERSION
+          cp charts/kai-scheduler-$PACKAGE_VERSION.tgz /mnt/images/
+
+  upgrade27:
+    name: Upgrade from v0.15.3 to PR 27
+    needs: build27
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 0def1831a3e55502a94801f823f4cd0f2739ca78
+      - name: Isolate the image cache for this PR
+        run: |
+          sed -i 's/key: images-/key: upgrade-27-/' .github/actions/setup-e2e-cluster/action.yaml
+
+      - name: Setup e2e cluster
+        uses: ./.github/actions/setup-e2e-cluster
+        with:
+          package_version: ${{ needs.build27.outputs.package_version }}
+
+      - name: Install previous version of KAI-scheduler
+        env:
+          UPGRADE_FROM_VERSION: v0.15.3
+        run: |
+          echo "Installing kai-scheduler $UPGRADE_FROM_VERSION from OCI registry..."
+          helm upgrade -i kai-scheduler oci://ghcr.io/kai-scheduler/kai-scheduler/kai-scheduler -n kai-scheduler --create-namespace \
+            --set "global.gpuSharing=true" --wait --version "$UPGRADE_FROM_VERSION"
+          kubectl create clusterrole pods-patcher --verb=patch --resource=pods
+          kubectl create rolebinding fake-status-updater --clusterrole=pods-patcher --serviceaccount=gpu-operator:status-updater -n kai-resource-reservation
+
+      - name: Run upgrade e2e tests
+        env:
+          UPGRADE_CHART_PATH: /mnt/images/kai-scheduler-${{ needs.build27.outputs.package_version }}.tgz
+        run: |
+          ginkgo -r --keep-going --trace -vv --label-filter 'upgrade' --output-dir=. --json-report=e2e-upgrade-report.json ./test/e2e/suites/upgrade
+
+  build26:
+    if: github.repository == 'noiyemini/KAI-Scheduler' && github.actor == 'noiyemini'
+    timeout-minutes: 35
+    name: Build PR 26
+    runs-on: ubuntu-latest
+    outputs:
+      package_version: ${{ steps.package_version.outputs.PACKAGE_VERSION }}
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 56ead4535d6138e1089d0fe89c4a8fd6d4fb0ff4
+
+      - name: Extract package version
+        id: package_version
+        run: |
+          GIT_REV=$(git rev-parse --short HEAD | sed 's/^0*//')
+          PACKAGE_VERSION=0.0.0-$GIT_REV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_ENV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_OUTPUT
+          echo $PACKAGE_VERSION
+
+      - name: Cache Go build cache (Docker-mounted)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/go-build-docker-gocache
+            ~/.cache/go-build-docker-gopath
+          key: go-docker-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-docker-${{ runner.os }}-
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.10'
+          cache: true
+
+      - name: Move Docker Data to /mnt
+        run: |
+          sudo systemctl stop docker
+          sudo mkdir -p /mnt/docker-data
+          echo '{"data-root": "/mnt/docker-data"}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+          docker info | grep "Docker Root Dir"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Create image cache directory
+        run: |
+          sudo mkdir -p /mnt/images
+          sudo chown -R $USER:$USER /mnt/images
+
+      - name: Cache for docker images and helm chart
+        uses: actions/cache@v6
+        with:
+          path: /mnt/images
+          key:  upgrade-26-${{ github.sha }}
+
+      - name: Build docker images
+        run: |
+          make build DOCKER_BUILDX_ADDITIONAL_ARGS="--load --cache-from type=gha,scope=pilot-26 --cache-to type=gha,scope=pilot-26,mode=max" VERSION=$PACKAGE_VERSION
+          docker save $(docker images --format '{{.Repository}}:{{.Tag}}' | grep $PACKAGE_VERSION) | gzip > /mnt/images/docker_images.tgz
+
+      - name: Build helm chart
+        run: |
+          helm dependency build ./deployments/kai-scheduler
+          helm package ./deployments/kai-scheduler -d ./charts --app-version $PACKAGE_VERSION --version $PACKAGE_VERSION
+          cp charts/kai-scheduler-$PACKAGE_VERSION.tgz /mnt/images/
+
+  upgrade26:
+    name: Upgrade from v0.17.2 to PR 26
+    needs: build26
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 56ead4535d6138e1089d0fe89c4a8fd6d4fb0ff4
+      - name: Isolate the image cache for this PR
+        run: |
+          sed -i 's/key: images-/key: upgrade-26-/' .github/actions/setup-e2e-cluster/action.yaml
+
+      - name: Setup e2e cluster
+        uses: ./.github/actions/setup-e2e-cluster
+        with:
+          package_version: ${{ needs.build26.outputs.package_version }}
+
+      - name: Install previous version of KAI-scheduler
+        env:
+          UPGRADE_FROM_VERSION: v0.17.2
+        run: |
+          echo "Installing kai-scheduler $UPGRADE_FROM_VERSION from OCI registry..."
+          helm upgrade -i kai-scheduler oci://ghcr.io/kai-scheduler/kai-scheduler/kai-scheduler -n kai-scheduler --create-namespace \
+            --set "global.gpuSharing=true" --wait --version "$UPGRADE_FROM_VERSION"
+          kubectl create clusterrole pods-patcher --verb=patch --resource=pods
+          kubectl create rolebinding fake-status-updater --clusterrole=pods-patcher --serviceaccount=gpu-operator:status-updater -n kai-resource-reservation
+
+      - name: Run upgrade e2e tests
+        env:
+          UPGRADE_CHART_PATH: /mnt/images/kai-scheduler-${{ needs.build26.outputs.package_version }}.tgz
+        run: |
+          go tool ginkgo -r --keep-going --trace -vv --label-filter 'upgrade' --output-dir=. --json-report=e2e-upgrade-report.json ./test/e2e/suites/upgrade
+
+  build24:
+    if: github.repository == 'noiyemini/KAI-Scheduler' && github.actor == 'noiyemini'
+    timeout-minutes: 35
+    name: Build PR 24
+    runs-on: ubuntu-latest
+    outputs:
+      package_version: ${{ steps.package_version.outputs.PACKAGE_VERSION }}
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 34c3e2cfdb51bb5cee214321dcee81d539a60869
+
+      - name: Extract package version
+        id: package_version
+        run: |
+          GIT_REV=$(git rev-parse --short HEAD | sed 's/^0*//')
+          PACKAGE_VERSION=0.0.0-$GIT_REV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_ENV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_OUTPUT
+          echo $PACKAGE_VERSION
+
+      - name: Cache Go build cache (Docker-mounted)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/go-build-docker-gocache
+            ~/.cache/go-build-docker-gopath
+          key: go-docker-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-docker-${{ runner.os }}-
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.10'
+          cache: true
+
+      - name: Move Docker Data to /mnt
+        run: |
+          sudo systemctl stop docker
+          sudo mkdir -p /mnt/docker-data
+          echo '{"data-root": "/mnt/docker-data"}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+          docker info | grep "Docker Root Dir"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Create image cache directory
+        run: |
+          sudo mkdir -p /mnt/images
+          sudo chown -R $USER:$USER /mnt/images
+
+      - name: Cache for docker images and helm chart
+        uses: actions/cache@v5
+        with:
+          path: /mnt/images
+          key:  upgrade-24-${{ github.sha }}
+
+      - name: Build docker images
+        run: |
+          make build DOCKER_BUILDX_ADDITIONAL_ARGS="--load --cache-from type=gha,scope=pilot-24 --cache-to type=gha,scope=pilot-24,mode=max" VERSION=$PACKAGE_VERSION
+          docker save $(docker images --format '{{.Repository}}:{{.Tag}}' | grep $PACKAGE_VERSION) | gzip > /mnt/images/docker_images.tgz
+
+      - name: Build helm chart
+        run: |
+          helm package ./deployments/kai-scheduler -d ./charts --app-version $PACKAGE_VERSION --version $PACKAGE_VERSION
+          cp charts/kai-scheduler-$PACKAGE_VERSION.tgz /mnt/images/
+
+  upgrade24:
+    name: Upgrade from v0.13.4 to PR 24
+    needs: build24
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 34c3e2cfdb51bb5cee214321dcee81d539a60869
+      - name: Isolate the image cache for this PR
+        run: |
+          sed -i 's/key: images-/key: upgrade-24-/' .github/actions/setup-e2e-cluster/action.yaml
+
+      - name: Setup e2e cluster
+        uses: ./.github/actions/setup-e2e-cluster
+        with:
+          package_version: ${{ needs.build24.outputs.package_version }}
+
+      - name: Install previous version of KAI-scheduler
+        env:
+          UPGRADE_FROM_VERSION: v0.13.4
+        run: |
+          echo "Installing kai-scheduler $UPGRADE_FROM_VERSION from OCI registry..."
+          helm upgrade -i kai-scheduler oci://ghcr.io/kai-scheduler/kai-scheduler/kai-scheduler -n kai-scheduler --create-namespace \
+            --set "global.gpuSharing=true" --wait --version "$UPGRADE_FROM_VERSION"
+          kubectl create clusterrole pods-patcher --verb=patch --resource=pods
+          kubectl create rolebinding fake-status-updater --clusterrole=pods-patcher --serviceaccount=gpu-operator:status-updater -n kai-resource-reservation
+
+      - name: Run upgrade e2e tests
+        env:
+          UPGRADE_CHART_PATH: /mnt/images/kai-scheduler-${{ needs.build24.outputs.package_version }}.tgz
+        run: |
+          ginkgo -r --keep-going --trace -vv --label-filter 'upgrade' --output-dir=. --json-report=e2e-upgrade-report.json ./test/e2e/suites/upgrade
+
+  build23:
+    if: github.repository == 'noiyemini/KAI-Scheduler' && github.actor == 'noiyemini'
+    timeout-minutes: 35
+    name: Build PR 23
+    runs-on: ubuntu-latest
+    outputs:
+      package_version: ${{ steps.package_version.outputs.PACKAGE_VERSION }}
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 460c96f989d6607158f19ed0fb6dbe546f125f12
+
+      - name: Extract package version
+        id: package_version
+        run: |
+          GIT_REV=$(git rev-parse --short HEAD | sed 's/^0*//')
+          PACKAGE_VERSION=0.0.0-$GIT_REV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_ENV
+          echo "PACKAGE_VERSION=$PACKAGE_VERSION" >> $GITHUB_OUTPUT
+          echo $PACKAGE_VERSION
+
+      - name: Cache Go build cache (Docker-mounted)
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/go-build-docker-gocache
+            ~/.cache/go-build-docker-gopath
+          key: go-docker-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-docker-${{ runner.os }}-
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.10'
+          cache: true
+
+      - name: Move Docker Data to /mnt
+        run: |
+          sudo systemctl stop docker
+          sudo mkdir -p /mnt/docker-data
+          echo '{"data-root": "/mnt/docker-data"}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl start docker
+          docker info | grep "Docker Root Dir"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Create image cache directory
+        run: |
+          sudo mkdir -p /mnt/images
+          sudo chown -R $USER:$USER /mnt/images
+
+      - name: Cache for docker images and helm chart
+        uses: actions/cache@v5
+        with:
+          path: /mnt/images
+          key:  upgrade-23-${{ github.sha }}
+
+      - name: Build docker images
+        run: |
+          make build DOCKER_BUILDX_ADDITIONAL_ARGS="--load --cache-from type=gha,scope=pilot-23 --cache-to type=gha,scope=pilot-23,mode=max" VERSION=$PACKAGE_VERSION
+          docker save $(docker images --format '{{.Repository}}:{{.Tag}}' | grep $PACKAGE_VERSION) | gzip > /mnt/images/docker_images.tgz
+
+      - name: Build helm chart
+        run: |
+          helm package ./deployments/kai-scheduler -d ./charts --app-version $PACKAGE_VERSION --version $PACKAGE_VERSION
+          cp charts/kai-scheduler-$PACKAGE_VERSION.tgz /mnt/images/
+
+  upgrade23:
+    name: Upgrade from v0.15.3 to PR 23
+    needs: build23
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 460c96f989d6607158f19ed0fb6dbe546f125f12
+      - name: Isolate the image cache for this PR
+        run: |
+          sed -i 's/key: images-/key: upgrade-23-/' .github/actions/setup-e2e-cluster/action.yaml
+
+      - name: Setup e2e cluster
+        uses: ./.github/actions/setup-e2e-cluster
+        with:
+          package_version: ${{ needs.build23.outputs.package_version }}
+
+      - name: Install previous version of KAI-scheduler
+        env:
+          UPGRADE_FROM_VERSION: v0.15.3
+        run: |
+          echo "Installing kai-scheduler $UPGRADE_FROM_VERSION from OCI registry..."
+          helm upgrade -i kai-scheduler oci://ghcr.io/kai-scheduler/kai-scheduler/kai-scheduler -n kai-scheduler --create-namespace \
+            --set "global.gpuSharing=true" --wait --version "$UPGRADE_FROM_VERSION"
+          kubectl create clusterrole pods-patcher --verb=patch --resource=pods
+          kubectl create rolebinding fake-status-updater --clusterrole=pods-patcher --serviceaccount=gpu-operator:status-updater -n kai-resource-reservation
+
+      - name: Run upgrade e2e tests
+        env:
+          UPGRADE_CHART_PATH: /mnt/images/kai-scheduler-${{ needs.build23.outputs.package_version }}.tgz
+        run: |
+          ginkgo -r --keep-going --trace -vv --label-filter 'upgrade' --output-dir=. --json-report=e2e-upgrade-report.json ./test/e2e/suites/upgrade
