@@ -91,3 +91,10 @@ class GoSecurityTest(unittest.TestCase):
             self.assertEqual(rule["matchJsonata"], ["$not(isVulnerabilityAlert = true)"])
         self.assertIn({"matchDatasources": ["go"], "matchUpdateTypes": ["major"],
                        "enabled": False}, rules)
+
+    def test_related_go_security_fixes_share_a_branch(self):
+        policy = config("owner/fork", SUPPORT, ["main", "v0.16"])
+        group, = [r for r in policy["packageRules"] if "groupSlug" in r]
+        self.assertEqual(group["matchPackageNames"], ["golang.org/x/**"])
+        self.assertEqual(group["matchJsonata"], ["isVulnerabilityAlert = true"])
+        self.assertIn(group["groupSlug"], policy["vulnerabilityAlerts"]["branchTopic"])

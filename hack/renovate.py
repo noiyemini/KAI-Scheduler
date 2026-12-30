@@ -96,6 +96,9 @@ def config(repository, support, branches, linter=None):
         "vulnerabilityAlerts": {
             "labels": ["dependencies", "security"],
             "vulnerabilityFixStrategy": "lowest",
+            # Keep interdependent golang.org/x fixes on one branch per release.
+            "branchTopic": ("{{#if (equals groupSlug 'golang-x-security')}}{{{groupSlug}}}"
+                            "{{else}}{{{datasource}}}-{{{depNameSanitized}}}-vulnerability{{/if}}"),
         },
         # A single weekly run must be able to open patches for every supported branch.
         "prHourlyLimit": 0,
@@ -134,6 +137,13 @@ def config(repository, support, branches, linter=None):
                 "enabled": True,
                 "constraintsFiltering": "strict",
                 "postUpdateOptions": ["gomodTidy"],
+            },
+            {
+                "matchManagers": ["gomod"],
+                "matchPackageNames": ["golang.org/x/**"],
+                "matchJsonata": ["isVulnerabilityAlert = true"],
+                "groupSlug": "golang-x-security",
+                "commitMessageTopic": "golang.org/x security fixes",
             },
             # Apply these filters after lookup, when security status is known.
             {
