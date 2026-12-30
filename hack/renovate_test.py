@@ -94,7 +94,11 @@ class GoSecurityTest(unittest.TestCase):
 
     def test_related_go_security_fixes_share_a_branch(self):
         policy = config("owner/fork", SUPPORT, ["main", "v0.16"])
-        group, = [r for r in policy["packageRules"] if "groupSlug" in r]
-        self.assertEqual(group["matchPackageNames"], ["golang.org/x/**"])
-        self.assertEqual(group["matchJsonata"], ["isVulnerabilityAlert = true"])
-        self.assertIn(group["groupSlug"], policy["vulnerabilityAlerts"]["branchTopic"])
+        groups = {r["groupSlug"]: r for r in policy["packageRules"] if "groupSlug" in r}
+        self.assertEqual(set(groups), {"golang-x-security", "otel-security"})
+        for slug, packages in (("golang-x-security", "golang.org/x/**"),
+                               ("otel-security", "go.opentelemetry.io/**")):
+            rule = groups[slug]
+            self.assertEqual(rule["matchPackageNames"], [packages])
+            self.assertEqual(rule["matchJsonata"], ["isVulnerabilityAlert = true"])
+            self.assertIn(slug, policy["vulnerabilityAlerts"]["branchTopic"])

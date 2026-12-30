@@ -29,7 +29,8 @@ the selected branches and proposed PRs in the logs.
 * Dependabot handles Actions, npm and Go library security PRs on main.
   Renovate checks supported releases against OSV, including explicit
   indirect requirements in go.mod. It proposes the lowest compatible
-  non-major security fix and groups related `golang.org/x` fixes by branch.
+  non-major security fix. Each release gets one PR for related `golang.org/x`
+  fixes and another for related OpenTelemetry fixes when applicable.
   Review the resulting module graph and CI.
   A missing patch, major migration or incompatible Go requirement can
   still require a manual fix. Keep the existing vulnerability scans.

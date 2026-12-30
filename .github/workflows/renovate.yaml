@@ -63,12 +63,14 @@ jobs:
             .branchPrefix = "renovate-security-pilot/" |
             .branchPrefixOld = .branchPrefix |
             .pruneStaleBranches = false |
+            .rebaseWhen = "behind-base-branch" |
             .forkProcessing = "enabled" |
             if $preview == "true" then .
             else
-              (if $repo == "noiyemini/KAI-Scheduler" then "github.com/grpc-ecosystem/grpc-gateway/v2"
-               else "golang.org/x/**" end) as $module |
-              .packageRules += [{matchPackageNames:[("!" + $module)],enabled:false}]
+              (if $repo == "noiyemini/KAI-Scheduler"
+               then ["!go.opentelemetry.io/**", "!github.com/grpc-ecosystem/grpc-gateway/v2"]
+               else ["!go.opentelemetry.io/**"] end) as $exclude |
+              .packageRules += [{matchPackageNames:$exclude,enabled:false}]
             end' "$RUNNER_TEMP/policy.json" > "$RUNNER_TEMP/renovate.json"
           jq '{repositories, baseBranchPatterns}' "$RUNNER_TEMP/renovate.json"
           npx --yes --package "renovate@$RENOVATE_VERSION" renovate-config-validator --strict "$RUNNER_TEMP/renovate.json"
